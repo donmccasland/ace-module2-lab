@@ -7,6 +7,8 @@ import { type Request, type Response, type NextFunction } from 'express'
 import { AllHtmlEntities as Entities } from 'html-entities'
 import config from 'config'
 import fs from 'node:fs/promises'
+// @ts-expect-error FIXME due to non-existing type definitions for notevil
+import { eval as safeEval } from 'notevil'
 
 import * as challengeUtils from '../lib/challengeUtils'
 import { themes } from '../views/themes/themes'
@@ -19,6 +21,36 @@ const entities = new Entities()
 
 function favicon () {
   return utils.extractFilename(config.get('application.favicon'))
+}
+
+function isSafeExpression (code: string): boolean {
+  // Allow only safe characters: alphanumeric, arithmetic/bitwise operators, parentheses, brackets, quotes, dots, commas, spaces.
+  const safeCharRegex = /^[a-zA-Z0-9\s.+\-*/%()'"!,[\]]+$/
+  if (!safeCharRegex.test(code)) {
+    return false
+  }
+
+  // Block dangerous words completely (case-insensitive)
+  const dangerousKeywords = [
+    'global', 'process', 'require', 'constructor', 'prototype', '__proto__',
+    'function', 'eval', 'exec', 'spawn', 'fork', 'child_process', 'fs', 'path',
+    'os', 'module', 'mainmodule', 'import', 'system', 'window', 'document',
+    'this', 'arguments', 'setinterval', 'settimeout', 'reflect', 'proxy',
+    'object', 'promise', 'then', 'catch', 'finally'
+  ]
+  const lowerCode = code.toLowerCase()
+  for (const keyword of dangerousKeywords) {
+    if (lowerCode.includes(keyword)) {
+      return false
+    }
+  }
+
+  // Ensure there are no suspicious pattern matches for constructor/prototype property access
+  if (/(\btoy\b|\bproto\b|constructor|prototype|__proto__)/i.test(code)) {
+    return false
+  }
+
+  return true
 }
 
 export function getUserProfile () {
@@ -58,7 +90,10 @@ export function getUserProfile () {
         if (!code) {
           throw new Error('Username is null')
         }
-        username = eval(code) // eslint-disable-line no-eval
+        if (!isSafeExpression(code)) {
+          throw new Error('Unsafe code execution blocked')
+        }
+        username = safeEval(code)
       } catch (err) {
         username = '\\' + username
       }
